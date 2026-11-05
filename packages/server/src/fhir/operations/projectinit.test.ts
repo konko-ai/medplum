@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import type { WithId } from '@medplum/core';
-import { ContentType, createReference, isUUID } from '@medplum/core';
-import type { Practitioner, Project } from '@medplum/fhirtypes';
+import { ContentType, createReference, forbidden, isUUID } from '@medplum/core';
+import type { Practitioner, Project, User } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import { pwnedPassword } from 'hibp';
@@ -12,7 +12,15 @@ import { initApp, shutdownApp } from '../../app';
 import { createUser } from '../../auth/newuser';
 import { loadTestConfig } from '../../config/loader';
 import type { MedplumServerConfig } from '../../config/types';
-import { initTestAuth, setupPwnedPasswordMock, setupRecaptchaMock, withTestContext } from '../../test.setup';
+import { getUserByEmailWithoutProject } from '../../oauth/utils';
+import {
+  addTestUser,
+  createTestProject,
+  initTestAuth,
+  setupPwnedPasswordMock,
+  setupRecaptchaMock,
+  withTestContext,
+} from '../../test.setup';
 import { getGlobalSystemRepo } from '../repo';
 
 jest.mock('hibp');
@@ -76,6 +84,31 @@ describe('Project $init', () => {
     expect(project.owner).toStrictEqual(createReference(owner));
   });
 
+  test('Requires super admin', async () => {
+    const { project } = await createTestProject();
+    const { accessToken: userAccessToken } = await withTestContext(() => addTestUser(project));
+    const clientAccessToken = await initTestAuth();
+    const ownerEmail = randomUUID() + '@example.com';
+
+    for (const accessToken of [userAccessToken, clientAccessToken]) {
+      const res = await request(app)
+        .post(`/fhir/R4/Project/$init`)
+        .set('Authorization', 'Bearer ' + accessToken)
+        .set('Content-Type', ContentType.FHIR_JSON)
+        .set('X-Medplum', 'extended')
+        .send({
+          resourceType: 'Parameters',
+          parameter: [
+            { name: 'name', valueString: 'Test Init Project ' + randomUUID() },
+            { name: 'ownerEmail', valueString: ownerEmail },
+          ],
+        });
+      expect(res.status).toBe(403);
+      expect(res.body).toMatchObject(forbidden);
+    }
+    expect(await getUserByEmailWithoutProject(ownerEmail)).toBeUndefined();
+  });
+
   test('Requires project name', async () => {
     const superAdminAccessToken = await initTestAuth({ superAdmin: true });
 
@@ -134,7 +167,7 @@ describe('Project $init', () => {
   });
 
   test('Requires server User', async () => {
-    const accessToken = await initTestAuth();
+    const accessToken = await initTestAuth({ superAdmin: true });
 
     const projectName = 'Test Init Project ' + randomUUID();
     const owner = await createUser({
@@ -167,7 +200,7 @@ describe('Project $init', () => {
   });
 
   test('Looks up existing user by email', async () => {
-    const accessToken = await initTestAuth();
+    const accessToken = await initTestAuth({ superAdmin: true });
 
     const ownerEmail = randomUUID() + '@example.com';
     const projectName = 'Test Init Project ' + randomUUID();
@@ -203,7 +236,7 @@ describe('Project $init', () => {
   });
 
   test('Creates new owner User from email', async () => {
-    const accessToken = await initTestAuth();
+    const accessToken = await initTestAuth({ superAdmin: true });
 
     const ownerEmail = randomUUID() + '@example.com';
     const projectName = 'Test Init Project ' + randomUUID();
@@ -227,10 +260,13 @@ describe('Project $init', () => {
         ],
       });
     expect(res.status).toBe(201);
+    const owner = await getUserByEmailWithoutProject(ownerEmail);
+    expect((res.body as Project).owner).toStrictEqual(createReference(owner as WithId<User>));
   });
 
   test('Defaults to no owner if unspecified', async () => {
-    const accessToken = await initTestAuth();
+    const { project: superAdminProject } = await createTestProject({ superAdmin: true });
+    const { accessToken } = await withTestContext(() => addTestUser(superAdminProject));
 
     const projectName = 'Test Init Project ' + randomUUID();
     const res = await request(app)
@@ -256,7 +292,7 @@ describe('Project $init', () => {
     const originalDefaultProjectSystemSetting = config.defaultProjectSystemSetting;
     config.defaultProjectSystemSetting = [{ name: 'searchTokenColumns', valueBoolean: true }];
 
-    const accessToken = await initTestAuth();
+    const accessToken = await initTestAuth({ superAdmin: true });
     const projectName = 'Test Init Project ' + randomUUID();
     const res = await request(app)
       .post(`/fhir/R4/Project/$init`)
