@@ -6,7 +6,7 @@ import { isDateTimeString } from '../fhirpath/utils';
 import { badRequest, OperationOutcomeError } from '../outcomes';
 import type { TypedValue } from '../types';
 import { globalSchema, stringifyTypedValue } from '../types';
-import { append, EMPTY, sortStringArray } from '../utils';
+import { append, EMPTY, isUUID, sortStringArray } from '../utils';
 
 export const DEFAULT_SEARCH_COUNT = 20;
 export const DEFAULT_MAX_SEARCH_COUNT = 1000;
@@ -374,7 +374,9 @@ function parseUnknownParameter(code: string, modifier: string, value: string): F
   let operator: Operator = Operator.EQUALS;
   if (modifier) {
     operator = modifier as Operator;
-  } else if (value.length >= 2) {
+  } else if (value.length >= 2 && !isUuidValue(value)) {
+    // A UUID is an id, never a prefixed number or date. Without this check an id that starts
+    // with "eb" and a digit, such as `_project=eb1b30d8-...`, loses its first two characters.
     const prefix = value.substring(0, 2);
     if (prefix in PREFIX_OPERATORS) {
       if (value.length === 2 || value.at(2)?.match(/\d/)) {
@@ -384,6 +386,11 @@ function parseUnknownParameter(code: string, modifier: string, value: string): F
     }
   }
   return { code, operator, value };
+}
+
+// `isUUID` is a type guard on a string, so `!isUUID(value)` would narrow `value` to `never`.
+function isUuidValue(value: string): boolean {
+  return isUUID(value);
 }
 
 function parsePrefix(input: string, defaultOperator: Operator): { operator: Operator; value: string } {

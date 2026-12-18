@@ -196,6 +196,37 @@ describe('Search Utils', () => {
     });
   });
 
+  test('Parse prefix operator on unknown parameter', () => {
+    const result = parseSearchRequest('Patient?_unknown=eb2026');
+    expect(result).toMatchObject({
+      resourceType: 'Patient',
+      filters: [
+        {
+          code: '_unknown',
+          operator: Operator.ENDS_BEFORE,
+          value: '2026',
+        },
+      ],
+    });
+  });
+
+  test.each(['eb1b30d8-2a4c-4f2e-9c1d-3b5a7e9f0c12', 'eb0ac121-9c4e-4a7b-8f2d-1e3c5a7b9d0f'])(
+    'Parse UUID that starts like a prefix on unknown parameter: %s',
+    (id) => {
+      const result = parseSearchRequest(`Patient?_project=${id}`);
+      expect(result).toMatchObject({
+        resourceType: 'Patient',
+        filters: [
+          {
+            code: '_project',
+            operator: Operator.EQUALS,
+            value: id,
+          },
+        ],
+      });
+    }
+  );
+
   test('Parse multiple filters same code', () => {
     const result = parseSearchRequest(
       'Patient?_lastUpdated=ge2023-04-01T07%3A00%3A00.000Z&_lastUpdated=le2023-05-01T06%3A59%3A59.999Z'
