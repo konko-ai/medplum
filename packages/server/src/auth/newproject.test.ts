@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
+import { badRequest } from '@medplum/core';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import { pwnedPassword } from 'hibp';
 import fetch from 'node-fetch';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
-import { loadTestConfig } from '../config/loader';
+import { getConfig, loadTestConfig } from '../config/loader';
 import { setupPwnedPasswordMock, setupRecaptchaMock } from '../test.setup';
 
 jest.mock('hibp');
@@ -25,6 +26,7 @@ describe('New project', () => {
   });
 
   beforeEach(async () => {
+    getConfig().registerEnabled = undefined;
     (fetch as unknown as jest.Mock).mockClear();
     (pwnedPassword as unknown as jest.Mock).mockClear();
     setupPwnedPasswordMock(pwnedPassword as unknown as jest.Mock, 0);
@@ -292,5 +294,46 @@ describe('New project', () => {
     expect(res5.body.data).toBeDefined();
     expect(res5.body.data.PatientList).toBeDefined();
     expect(res5.body.data.PatientList.length).toStrictEqual(0);
+  });
+
+  test('Register disabled', async () => {
+    // Create the user while registration is still enabled
+    const email = `alex${randomUUID()}@example.com`;
+    const res1 = await request(app).post('/auth/newuser').type('json').send({
+      firstName: 'Alexander',
+      lastName: 'Hamilton',
+      email,
+      password: 'password!@#',
+      recaptchaToken: 'xyz',
+      codeChallenge: 'xyz',
+      codeChallengeMethod: 'plain',
+    });
+    expect(res1.status).toBe(200);
+
+    getConfig().registerEnabled = false;
+
+    const res2 = await request(app).post('/auth/newproject').type('json').send({
+      login: res1.body.login,
+      projectName: 'Hamilton Project',
+    });
+    expect(res2.status).toBe(400);
+    expect(res2.body).toMatchObject(badRequest('Registration is disabled'));
+
+    // An existing user must not be able to bypass the check by logging in with projectId "new"
+    const res3 = await request(app).post('/auth/login').type('json').send({
+      email,
+      password: 'password!@#',
+      projectId: 'new',
+      codeChallenge: 'xyz',
+      codeChallengeMethod: 'plain',
+    });
+    expect(res3.status).toBe(200);
+
+    const res4 = await request(app).post('/auth/newproject').type('json').send({
+      login: res3.body.login,
+      projectName: 'Hamilton Project',
+    });
+    expect(res4.status).toBe(400);
+    expect(res4.body).toMatchObject(badRequest('Registration is disabled'));
   });
 });
