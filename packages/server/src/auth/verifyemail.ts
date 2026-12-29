@@ -10,6 +10,7 @@ import { getGlobalSystemRepo } from '../fhir/repo';
 import { generateSecret } from '../oauth/keys';
 import { timingSafeEqualStr } from '../oauth/utils';
 import { makeValidationMiddleware } from '../util/validator';
+import { consumeSecurityRequest, isSecurityRequestExpired } from './securityrequest';
 
 export const verifyEmailValidator = makeValidationMiddleware([
   body('id').isUUID().withMessage('Invalid request ID'),
@@ -30,6 +31,11 @@ export async function verifyEmailHandler(req: Request, res: Response): Promise<v
     return;
   }
 
+  if (isSecurityRequestExpired(securityRequest)) {
+    sendOutcome(res, badRequest('Expired'));
+    return;
+  }
+
   if (!timingSafeEqualStr(securityRequest.secret, req.body.secret)) {
     sendOutcome(res, badRequest('Incorrect secret'));
     return;
@@ -38,8 +44,8 @@ export async function verifyEmailHandler(req: Request, res: Response): Promise<v
   const user = await systemRepo.readReference(securityRequest.user);
 
   await systemRepo.withTransaction(async () => {
+    await consumeSecurityRequest(systemRepo, securityRequest);
     await systemRepo.updateResource<User>({ ...user, emailVerified: true });
-    await systemRepo.updateResource<UserSecurityRequest>({ ...securityRequest, used: true });
   });
 
   sendOutcome(res, allOk);

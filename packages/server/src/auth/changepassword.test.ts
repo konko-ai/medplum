@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright Orangebot, Inc. and Medplum contributors
 // SPDX-License-Identifier: Apache-2.0
 import { badRequest } from '@medplum/core';
+import type { Login } from '@medplum/fhirtypes';
 import { randomUUID } from 'crypto';
 import express from 'express';
 import { pwnedPassword } from 'hibp';
@@ -8,6 +9,8 @@ import fetch from 'node-fetch';
 import request from 'supertest';
 import { initApp, shutdownApp } from '../app';
 import { loadTestConfig } from '../config/loader';
+import { getGlobalSystemRepo } from '../fhir/repo';
+import { tryLogin } from '../oauth/utils';
 import { initTestAuth, setupPwnedPasswordMock, setupRecaptchaMock, withTestContext } from '../test.setup';
 import { registerNew } from './register';
 
@@ -53,6 +56,31 @@ describe('Change Password', () => {
       });
 
     expect(res2.status).toBe(200);
+  });
+
+  test('Keeps the current session and ends the others', async () => {
+    const email = `john${randomUUID()}@example.com`;
+    const { accessToken, login } = await withTestContext(() =>
+      registerNew({
+        firstName: 'John',
+        lastName: 'Adams',
+        projectName: 'Adams Project',
+        email,
+        password: 'password!@#',
+      })
+    );
+    const otherLogin = await withTestContext(() =>
+      tryLogin({ authMethod: 'password', scope: 'openid', nonce: 'nonce', email, password: 'password!@#' })
+    );
+
+    await request(app)
+      .post('/auth/changepassword')
+      .set('Authorization', 'Bearer ' + accessToken)
+      .send({ oldPassword: 'password!@#', newPassword: 'password!@#123' });
+
+    const systemRepo = getGlobalSystemRepo();
+    expect((await systemRepo.readResource<Login>('Login', login.id)).revoked).toBeFalsy();
+    expect((await systemRepo.readResource<Login>('Login', otherLogin.id)).revoked).toBe(true);
   });
 
   test('Missing old password', async () => {
